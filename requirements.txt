@@ -15,6 +15,9 @@ rank_bm25==0.2.2
 chromadb==1.5.9
 sentence-transformers==6.3.0
 
+# Knowledge graph (Turtle files and SPARQL)
+rdflib==7.6.0
+
 # Configuration and data validation
 python-dotenv==1.2.4
 pydantic==2.14.4

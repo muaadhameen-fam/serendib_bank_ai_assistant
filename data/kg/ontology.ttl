@@ -1,0 +1,59 @@
+# Serendib Bank knowledge graph: the ontology (classes and relations).
+# Written by hand with the 7-step method from Session 2 (Noy & McGuinness).
+# The facts (instances) are added by scripts/build_graph.py from the register
+# and the document chunks, so this file only says what kinds of things exist.
+
+@prefix sb:   <https://serendib.example/kg#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# ---- Classes (11) ----------------------------------------------------------
+sb:Institution        a owl:Class ; rdfs:label "Institution" ;
+    rdfs:comment "A bank or the Central Bank of Sri Lanka." .
+sb:Document           a owl:Class ; rdfs:label "Document" ;
+    rdfs:comment "One public source document from the source register." .
+sb:Regulation         a owl:Class ; rdfs:subClassOf sb:Document ;
+    rdfs:label "Regulation or guideline" .
+sb:ComplaintProcedure a owl:Class ; rdfs:subClassOf sb:Document ;
+    rdfs:label "Complaint procedure" .
+sb:BankingProduct     a owl:Class ; rdfs:label "Banking product" .
+sb:SavingsAccount     a owl:Class ; rdfs:subClassOf sb:BankingProduct ;
+    rdfs:label "Savings account" .
+sb:FixedDeposit       a owl:Class ; rdfs:subClassOf sb:BankingProduct ;
+    rdfs:label "Fixed deposit" .
+sb:CreditCard         a owl:Class ; rdfs:subClassOf sb:BankingProduct ;
+    rdfs:label "Credit card" .
+sb:PersonalLoan       a owl:Class ; rdfs:subClassOf sb:BankingProduct ;
+    rdfs:label "Personal loan" .
+sb:Fee                a owl:Class ; rdfs:label "Fee or charge" .
+sb:EligibilityCriterion a owl:Class ; rdfs:label "Eligibility criterion" .
+
+# ---- Relations between things (object properties, 6) ----------------------
+sb:offersProduct  a owl:ObjectProperty ;
+    rdfs:domain sb:Institution ; rdfs:range sb:BankingProduct .
+sb:hasFee         a owl:ObjectProperty ;
+    rdfs:domain sb:BankingProduct ; rdfs:range sb:Fee .
+sb:hasEligibility a owl:ObjectProperty ;
+    rdfs:domain sb:BankingProduct ; rdfs:range sb:EligibilityCriterion .
+sb:describedIn    a owl:ObjectProperty ; rdfs:range sb:Document ;
+    rdfs:comment "Provenance: the document a fact comes from." .
+sb:publishedBy    a owl:ObjectProperty ;
+    rdfs:domain sb:Document ; rdfs:range sb:Institution .
+sb:appliesTo      a owl:ObjectProperty ;
+    rdfs:domain sb:Regulation ; rdfs:range sb:BankingProduct ;
+    rdfs:comment "A regulation that covers a kind of product." .
+
+# ---- Values (datatype properties) -------------------------------------------
+sb:amountLKR       a owl:DatatypeProperty ; rdfs:range xsd:decimal .
+sb:amountText      a owl:DatatypeProperty ; rdfs:range xsd:string ;
+    rdfs:comment "The amounts exactly as printed, per column." .
+sb:page            a owl:DatatypeProperty ; rdfs:range xsd:integer .
+sb:chunkId         a owl:DatatypeProperty ; rdfs:range xsd:string .
+sb:rowNumber       a owl:DatatypeProperty ; rdfs:range xsd:integer .
+sb:category        a owl:DatatypeProperty ; rdfs:range xsd:string .
+sb:sourceUrl       a owl:DatatypeProperty ; rdfs:range xsd:anyURI .
+sb:publisherName   a owl:DatatypeProperty ; rdfs:range xsd:string .
+sb:publicationDate a owl:DatatypeProperty ; rdfs:range xsd:date .
+sb:hasEffectiveDate a owl:DatatypeProperty ; rdfs:range xsd:date .
