@@ -3,7 +3,7 @@
 The rows and amounts below are invented test data in the same shape as our
 real People's Bank tariff (DOC-006) and CBSL regulation (DOC-022).
 """
-import json
+
 from pathlib import Path
 
 from rdflib import OWL, RDF
@@ -159,28 +159,73 @@ def test_graph_fact_passes_the_answer_validator():
     assert validate_answer_node(state)["validation_passed"] is True
 
 
+
 def test_doc006_real_table_reconstructs_split_fee_names():
-    chunks_path = (
-        Path(__file__).resolve().parents[1]
-        / "data/processed/chunks.jsonl"
-    )
-
+    # Self-contained DOC-006 source chunks.
+    # These reproduce the real table content without requiring
+    # data/processed/chunks.jsonl in GitHub Actions.
     chunks = [
-        json.loads(line)
-        for line in chunks_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+        {
+            "page": 1,
+            "text": """
+9 | PIN Replacement Fee Rs. | 200 | 200 | 200 | 200 | 200
+| Card Replacement/Lost Card | | | | |
+10 | | 750 | 750 | 750 | 750 | 750
+| Replacement Fee Rs. | | | | |
+""",
+        },
+{
+    "page": 2,
+    "text": "\n".join([
+        "11 | Minimum Payment Due | "
+        "5% of total outstanding balance or LKR 200/-, whichever is higher | "
+        "5% of total outstanding balance or LKR 200/-, whichever is higher | "
+        "5% of total outstanding balance or LKR 200/-, whichever is higher | "
+        "5% of total outstanding balance or LKR 200/-, whichever is higher",
+        "| | | | | | 5% of Minimum",
+        "| | 5% of Minimum Payment or | 5% of Minimum Payment or | "
+        "5% of Minimum Payment or | 5% of Minimum Payment |",
+        "| | | | | | Payment or",
+        "| | LKR 1,200/-, | LKR 1,200/-, | LKR 1,200/-, | or LKR 1,200/-, |",
+        "| Late Payment Fee Rs. | | | | | LKR 1,200/-,",
+        "12 | | whichever is higher | whichever is higher | "
+        "whichever is higher | whichever is higher |",
+        "| | | | | | whichever is higher",
+    ]),
+},
+{
+    "page": 2,
+    "text": "\n".join([
+        "13 | Cash Advance Fee/ Withdrawal Fee Rs. | "
+        "4% of the withdrawal amount or LKR 500/-, whichever is higher | "
+        "4% of the withdrawal amount or LKR 500/-, whichever is higher | "
+        "4% of the withdrawal amount or LKR 500/-, whichever is higher | "
+        "4% of the withdrawal amount or LKR 500/-, whichever is higher | "
+        "4% of the withdrawal amount or LKR 500/-, whichever is higher",
+        "| Limit Enhancement: | | | | |",
+        "14 | | 1,000 | 1,000 | 1,000 | 1,000 | 1,000",
+        "| Permanent Rs. | | | | |",
+        "15 | Limit Enhancement: Instant/ Urgent ( Rs). | "
+        "2,000 | 2,000 | 2,000 | 2,000 | 2,000",
+        "16 | Limit Enhancement: Temporary (With effect from 15.11.2025) | "
+        "2,000 | 2,000 | 2,000 | 2,000 | 2,000",
+        "17 | Over Limit Fee Rs. | 600 | 600 | 600 | 600 | 600",
+        "18 | Monthly E-Statements | FOC | FOC | FOC | FOC | FOC",
+        "| Monthly Physical Statements | 250 | 250 | 250 | 250 | 250",
+        "18 | | | | | |",
+        "| (Per Statement) Rs. | | | | |",
+        "19 | SMS Alert Fee | FOC | FOC | FOC | FOC | FOC",
+        "| Duplicate Statements (Physical | | | | |",
+        "20 | | 300 | 300 | 300 | 300 | 300",
+        "| Copies) Rs. | | | | |",
+    ]),
+},
 
-    doc_chunks = [
-        chunk
-        for chunk in chunks
-        if chunk.get("document_id") == "DOC-006"
-        and chunk.get("content_type") == "table"
     ]
 
     parsed = [
         row
-        for chunk in doc_chunks
+        for chunk in chunks
         for row in fee_rows(chunk)
     ]
 
@@ -196,6 +241,7 @@ def test_doc006_real_table_reconstructs_split_fee_names():
     assert any("Late Payment" in name for name in name_for(12))
     assert any("Permanent" in name for name in name_for(14))
     assert len(name_for(18)) == 2
+
 
 def test_doc006_fee_rows_reconstruct_wrapped_descriptions():
     from serendib_assistant.kg.build import fee_rows
