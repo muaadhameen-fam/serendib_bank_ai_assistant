@@ -84,7 +84,7 @@ def product_iri(document_id: str) -> URIRef:
 
 
 def _cells(line: str) -> list[str]:
-    return [cell.strip() for cell in line.split(" | ")]
+    return re.split(r"\s*\|\s*", line.strip())
 
 
 def _number(text: str) -> Decimal | None:
@@ -95,36 +95,158 @@ def _number(text: str) -> Decimal | None:
         return None
 
 
-def fee_rows(chunk: dict[str, Any]) -> list[dict[str, Any]]:
-    """Read fee rows from one table chunk.
 
-    Our pipeline writes one table row per line, cells joined by " | ", header
-    rows first: "9 | PIN Replacement Fee Rs. | 200 | 200". A data row starts
-    with its row number. The last header row names the amount columns.
-    """
+
+def fee_rows(chunk: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse fee rows, including wrapped labels and repeated row numbers."""
     header: list[str] = []
-    rows = []
+    rows: list[dict[str, Any]] = []
+    pending: dict[str, Any] | None = None
+    prefix_parts: list[str] = []
+    saw_data = False
+    pending_number_is_provisional = False
+
+    def has_values(values: list[str]) -> bool:
+        return any(value.strip() for value in values)
+
+    def save_row():
+        if pending is None or not pending["name"].strip():
+            return
+
+        pending["name"] = re.sub(
+            r"\(?\s*(Rs\.?|LKR)\s*\)?\s*$",
+            "",
+            pending["name"].strip(),
+        ).strip()
+        rows.append(pending.copy())
+
+    def make_row(number, name, amounts, columns):
+        return {
+            "row": number,
+            "name": name.strip(),
+            "in_rupees": bool(re.search(r"\b(Rs|LKR)\b", name)),
+            "amounts": list(amounts),
+            "columns": list(columns),
+        }
+
+    def merge_amounts(target, values):
+        for index, value in enumerate(values):
+            if value.strip() and index < len(target):
+                target[index] = (
+                    f"{target[index]} {value}".strip()
+                    if target[index].strip()
+                    else value.strip()
+                )
+
     for line in str(chunk.get("text", "")).splitlines():
         cells = _cells(line)
-        if len(cells) < 3:
+
+        if not cells or not any(cell.strip() for cell in cells):
             continue
-        number = cells[0].rstrip(".")
-        if not number.isdigit():
-            header = cells  # a header row (the last one wins)
-            continue
-        name = re.sub(r"\(?\s*(Rs\.?|LKR)\s*\)?\s*$", "", cells[1]).strip()
-        if not name:
-            continue
-        columns = header[2:] if len(header) == len(cells) else []
+
+        first = cells[0].strip().rstrip(".")
+        description = cells[1].strip() if len(cells) > 1 else ""
         amounts = cells[2:]
-        rows.append({
-            "row": int(number),
-            "name": name,
-            "in_rupees": bool(re.search(r"\b(Rs|LKR)\b", line + " ".join(header))),
-            "amounts": amounts,
-            "columns": columns,
-        })
+
+        if first.isdigit():
+            number = int(first)
+            saw_data = True
+
+            if description:
+                save_row()
+                name = " ".join(prefix_parts + [description])
+                prefix_parts.clear()
+                pending = make_row(
+                    number, name, amounts, header[2:] if header else []
+                )
+            elif (
+                    not description
+                    and pending is not None
+                    and pending_number_is_provisional
+            ):
+                pending["row"] = number
+                merge_amounts(pending["amounts"], amounts)
+                pending_number_is_provisional = False
+
+            elif prefix_parts or pending is None:
+                save_row()
+                pending = make_row(
+                    number,
+                    " ".join(prefix_parts),
+                    amounts,
+                    header[2:] if header else [],
+                )
+                pending_number_is_provisional = True
+                prefix_parts.clear()
+
+            elif has_values(amounts):
+                # A repeated numbered entry with its own amounts.
+                save_row()
+                pending = make_row(
+                    number, "", amounts, pending["columns"]
+                )
+
+            else:
+                merge_amounts(pending["amounts"], amounts)
+            continue
+
+        if not saw_data and len(cells) >= 3:
+            header = cells
+            continue
+
+        if not description:
+            if pending is not None:
+                merge_amounts(pending["amounts"], amounts)
+            continue
+
+        if pending is None:
+            prefix_parts.append(description)
+            continue
+
+        if has_values(amounts):
+            is_amount_continuation = bool(
+                re.match(r"^(?:\d|%|LKR\b|Rs\.?\b)", description, re.I)
+            )
+
+            if is_amount_continuation:
+                merge_amounts(
+                    pending["amounts"], [description] + amounts
+                )
+            else:
+                previous_number = pending["row"]
+                columns = pending["columns"]
+                save_row()
+                pending = make_row(
+                previous_number, description, amounts, columns
+                )
+                pending_number_is_provisional = True
+        elif description.startswith("(Per Statement)"):
+            pass
+
+        elif not pending["name"].strip():
+            pending["name"] = description
+
+        elif pending["name"].rstrip().endswith(":"):
+            pending["name"] += " " + description
+
+        elif (
+            pending["name"].count("(") > pending["name"].count(")")
+            and not description.startswith("(")
+        ):
+            pending["name"] += " " + description
+
+        else:
+            prefix_parts.append(description)
+
+        pending["in_rupees"] |= bool(
+            re.search(r"\b(Rs|LKR)\b", description)
+        )
+
+    save_row()
     return rows
+
+
+
 
 def add_product_chunk_metadata(
     graph: Graph,
@@ -163,8 +285,19 @@ def add_fees(graph: Graph, chunk: dict[str, Any]) -> int:
         return 0  # not a product document (for example a regulation)
 
     added = 0
+    seen_rows = {}
+
     for row in fee_rows(chunk):
-        fee = SB[f"fee-{document_id}-p{chunk.get('page') or 0}-r{row['row']}"]
+        row_number = row["row"]
+        seen_rows[row_number] = seen_rows.get(row_number, 0) + 1
+        suffix = (
+            f"-{seen_rows[row_number]}"
+            if seen_rows[row_number] > 1
+            else ""
+        )
+        fee = SB[
+            f"fee-{document_id}-p{chunk.get('page') or 0}-r{row_number}{suffix}"
+        ]
         if row["columns"]:
             pairs = zip(row["columns"], row["amounts"])
             text = "; ".join(f"{column}: {amount}" for column, amount in pairs)
@@ -179,7 +312,12 @@ def add_fees(graph: Graph, chunk: dict[str, Any]) -> int:
         if chunk.get("page"):
             graph.add((fee, SB.page, Literal(int(chunk["page"]))))
         numbers = {_number(a) for a in row["amounts"]}
-        if row["in_rupees"] and len(numbers) == 1 and None not in numbers:
+        if (
+            row["in_rupees"]
+            and "%" not in row["name"]
+            and len(numbers) == 1
+            and None not in numbers
+        ):
             # Same amount in every column: store it as one exact number.
             amount = Literal(numbers.pop(), datatype=XSD.decimal)
             graph.add((fee, SB.amountLKR, amount))

@@ -80,9 +80,17 @@ _WORD = re.compile(r"[a-z0-9]+")
 _STOP = set(
     "a an and are as at be by can do does for from how i in is it its me my "
     "of on or the to what which who will with you your fee fees charge "
-    "charges bank card cards rs lkr".split()
+    "charges bank rs lkr".split()
 )
-EMPTY = {"facts": [], "evidence": [], "citations": [], "sparql": ""}
+
+
+def empty_result() -> dict[str, Any]:
+    return {
+        "facts": [],
+        "evidence": [],
+        "citations": [],
+        "sparql": "",
+    }
 
 
 def words(text: str) -> set[str]:
@@ -110,53 +118,123 @@ def _record(record_id: str, text: str, row: Any) -> tuple[dict, dict]:
 
 
 def _best_fees(graph: Graph, question: str, limit: int = 2) -> list[URIRef]:
-    """Fees whose name shares the most words with the question."""
+    """Rank fees by matching specific terms in the question."""
     asked = words(question)
     scored = []
+
     for fee in graph.subjects(predicate=SB.amountText):
         name = words(str(graph.value(fee, RDFS.label, default="")))
-        overlap = len(asked & name)
-        # at least 2 shared words, or all words of a one-word name
+        matched = asked & name
+        overlap = len(matched)
+        specificity = len(matched - {"card", "credit", "debit"})
+
         if overlap >= 2 or (name and overlap == len(name)):
-            scored.append((overlap, str(fee), fee))
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return [fee for _, _, fee in scored[:limit]]
+            scored.append((specificity, overlap, str(fee), fee))
+
+    scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    return [fee for _, _, _, fee in scored[:limit]]
 
 
 def _institutions(graph: Graph, question: str) -> list[URIRef]:
     asked = words(question)
+    aliases = {
+        "central bank of sri lanka": {"cbsl", "central", "bank", "sri", "lanka"},
+        "people's bank": {"people", "peoples"},
+        "dfcc bank": {"dfcc"},
+    }
+
     found = []
-    for institution in graph.subjects(predicate=SB.offersProduct, unique=True):
-        name = words(str(graph.value(institution, RDFS.label, default="")))
+
+    for institution in graph.subjects(
+        predicate=SB.offersProduct, unique=True
+    ):
+        name = words(
+            str(graph.value(institution, RDFS.label, default=""))
+        )
+
         if name and name <= asked | {"sri", "lanka", "of"}:
             found.append(institution)
-    for institution in graph.objects(predicate=SB.publishedBy, unique=True):
-        name = words(str(graph.value(institution, RDFS.label, default="")))
-        if institution not in found and (name & asked) >= {"central"}:
+            continue
+
+        for canonical, alias_words in aliases.items():
+            if name and name & words(canonical) and alias_words & asked:
+                found.append(institution)
+                break
+
+    for institution in graph.objects(
+        predicate=SB.publishedBy, unique=True
+    ):
+        name = words(
+            str(graph.value(institution, RDFS.label, default=""))
+        )
+
+        if institution not in found and (
+            (name and name <= asked | {"sri", "lanka", "of"})
+            or ("cbsl" in asked and "central" in name)
+        ):
             found.append(institution)
+
     return found
+
 
 
 def query_fees(graph: Graph, question: str) -> dict[str, Any]:
     result = {"facts": [], "evidence": [], "citations": [], "sparql": FEE_QUERY}
+
+    institutions = _institutions(graph, question)
+    asked = words(question)
+
+    known_bank_aliases = {
+        "dfcc",
+        "people",
+        "peoples",
+        "cbsl",
+        "central",
+    }
+
+    if asked & known_bank_aliases and not institutions:
+        return result
+
+    allowed_fees = {
+        fee
+        for institution in institutions
+        for product in graph.objects(institution, SB.offersProduct)
+        for fee in graph.objects(product, SB.hasFee)
+    }
+
     for fee in _best_fees(graph, question):
+        if institutions and fee not in allowed_fees:
+            continue
+
         for row in graph.query(FEE_QUERY, initBindings={"fee": fee}):
             amount = ""
-            if row.amountLKR is not None:  # 750.0 -> 750
+            if row.amountLKR is not None:
                 amount = f" (LKR {Decimal(str(row.amountLKR)).normalize():f})"
-            text = (f"{row.publisher}, {row.docTitle}: {row.feeName} = "
-                    f"{row.amountText}{amount}.")
+
+            text = (
+                f"{row.publisher}, {row.docTitle}: {row.feeName} = "
+                f"{row.amountText}{amount}"
+            )
             record_id = f"kg-{str(fee).split('#')[-1]}"
             evidence, citation = _record(record_id, text, row)
+
             evidence["chunk_id"] = str(row.chunkId)
+            evidence["institution"] = str(row.publisher)
+
             result["evidence"].append(evidence)
             result["citations"].append(citation)
             result["facts"].append({
-                "subject": str(row.feeName), "predicate": "amount",
-                "object": str(row.amountText), "product": str(row.productName),
-                "document_id": evidence["document_id"], "page": evidence["page"],
+                "subject": str(row.feeName),
+                "predicate": "amount",
+                "object": str(row.amountText),
+                "product": str(row.productName),
+                "document_id": evidence["document_id"],
+                "page": evidence["page"],
+                "institution": str(row.publisher),
             })
+
     return result
+
 
 
 def query_products(graph: Graph, institution: URIRef) -> dict[str, Any]:
@@ -184,6 +262,7 @@ def query_products(graph: Graph, institution: URIRef) -> dict[str, Any]:
         })
 
     return result
+
 
 def query_rules(graph: Graph, institution: URIRef) -> dict[str, Any]:
     result = {"facts": [], "evidence": [], "citations": [], "sparql": RULES_QUERY}
@@ -223,7 +302,7 @@ def make_knowledge_graph_query(graph: Graph) -> Callable[[str], dict[str, Any]]:
                 if result["evidence"]:
                     return result
         result = query_fees(graph, question)
-        return result if result["evidence"] else dict(EMPTY)
+        return result if result["evidence"] else empty_result()
 
     return knowledge_graph_query
 
@@ -231,5 +310,5 @@ def make_knowledge_graph_query(graph: Graph) -> Callable[[str], dict[str, Any]]:
 def create_knowledge_graph_query(path: Path) -> Callable[[str], dict[str, Any]]:
     """Ready to use: load data/kg/serendib.ttl, or answer nothing if missing."""
     if not Path(path).is_file():
-        return lambda question: dict(EMPTY)
+        return lambda question: empty_result()
     return make_knowledge_graph_query(load_graph(path))

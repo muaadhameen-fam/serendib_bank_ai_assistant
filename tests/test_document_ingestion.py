@@ -215,7 +215,7 @@ SAVED_PAGE = """<html><head><title>Card fees</title></head><body>
 
 def saved_page_row(tmp_path, html=SAVED_PAGE, name="page.html"):
     path = tmp_path / name
-    path.write_text(html, encoding="utf-8")
+    path.write_bytes(html.encode("utf-8"))
     return sample_row(format="html", local_path=str(path))
 
 

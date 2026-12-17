@@ -3,7 +3,7 @@
 The rows and amounts below are invented test data in the same shape as our
 real People's Bank tariff (DOC-006) and CBSL regulation (DOC-022).
 """
-
+import json
 from pathlib import Path
 
 from rdflib import OWL, RDF
@@ -103,12 +103,41 @@ def test_fee_question_returns_cited_fact():
     assert "SELECT" in result["sparql"]
 
 
+def test_fee_question_does_not_return_another_banks_fee():
+    query = make_knowledge_graph_query(graph())
+
+    result = query("What is the PIN replacement fee for a DFCC credit card?")
+
+    assert result["evidence"] == []
+    assert result["facts"] == []
+
+def test_pin_fee_ranks_above_card_replacement_fee():
+    query = make_knowledge_graph_query(graph())
+
+    result = query(
+        "What is the PIN replacement fee for a People's Bank credit card?"
+    )
+
+    assert result["evidence"][0]["id"] == "kg-fee-DOC-006-p1-r9"
+
+
+def test_card_replacement_fee_is_found():
+    query = make_knowledge_graph_query(graph())
+
+    result = query("What is the card replacement fee for a People's Bank credit card?")
+
+    assert result["evidence"]
+    assert "750" in result["evidence"][0]["text"]
+
+
 def test_products_and_rules_templates():
     query = make_knowledge_graph_query(graph())
     products = query("Which products does People's Bank offer?")
     assert "Credit Card Tariff Structure" in products["evidence"][0]["text"]
     rules = query("Which regulations has the Central Bank published?")
     assert "2023-08-09" in rules["evidence"][0]["text"]
+    cbsl_rules = query("Which regulations has CBSL published?")
+    assert "2023-08-09" in cbsl_rules["evidence"][0]["text"]
 
 
 def test_unknown_question_returns_nothing():
@@ -128,3 +157,82 @@ def test_graph_fact_passes_the_answer_validator():
         "citations": result["citations"],
     }
     assert validate_answer_node(state)["validation_passed"] is True
+
+
+def test_doc006_real_table_reconstructs_split_fee_names():
+    chunks_path = (
+        Path(__file__).resolve().parents[1]
+        / "data/processed/chunks.jsonl"
+    )
+
+    chunks = [
+        json.loads(line)
+        for line in chunks_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+    doc_chunks = [
+        chunk
+        for chunk in chunks
+        if chunk.get("document_id") == "DOC-006"
+        and chunk.get("content_type") == "table"
+    ]
+
+    parsed = [
+        row
+        for chunk in doc_chunks
+        for row in fee_rows(chunk)
+    ]
+
+    def name_for(row_number):
+        return [
+            row["name"]
+            for row in parsed
+            if row["row"] == row_number
+        ]
+
+    assert any("PIN Replacement" in name for name in name_for(9))
+    assert any("Card Replacement" in name for name in name_for(10))
+    assert any("Late Payment" in name for name in name_for(12))
+    assert any("Permanent" in name for name in name_for(14))
+    assert len(name_for(18)) == 2
+
+def test_doc006_fee_rows_reconstruct_wrapped_descriptions():
+    from serendib_assistant.kg.build import fee_rows
+
+    chunk = {
+        "text": """13 | Cash Advance Fee/ Withdrawal Fee Rs. | 4% | 4% | 4% | 4% | 4%
+| Limit Enhancement: | | | | |
+14 | | 1,000 | 1,000 | 1,000 | 1,000 | 1,000
+| Permanent Rs. | | | | |
+18 | Monthly E-Statements | FOC | FOC | FOC | FOC | FOC
+| Monthly Physical Statements | 250 | 250 | 250 | 250 | 250
+18 | | | | | |
+| (Per Statement) Rs. | | | | |
+20 | | 300 | 300 | 300 | 300 | 300
+| Duplicate Statements (Physical | | | | |
+| Copies) Rs. | | | | |"""
+    }
+
+    rows = fee_rows(chunk)
+
+    row14 = next(row for row in rows if row["row"] == 14)
+    row18 = [row for row in rows if row["row"] == 18]
+    row20 = next(row for row in rows if row["row"] == 20)
+
+    assert row14["name"] == "Limit Enhancement: Permanent"
+    assert row14["amounts"] == [
+        "1,000", "1,000", "1,000", "1,000", "1,000"
+    ]
+
+    assert len(row18) == 2
+    assert row18[0]["name"] == "Monthly E-Statements"
+    assert row18[1]["name"] == "Monthly Physical Statements"
+    assert row18[1]["amounts"] == [
+        "250", "250", "250", "250", "250"
+    ]
+
+    assert row20["name"] == "Duplicate Statements (Physical Copies)"
+    assert row20["amounts"] == [
+        "300", "300", "300", "300", "300"
+    ]
