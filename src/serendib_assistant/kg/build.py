@@ -69,11 +69,15 @@ def add_document(graph: Graph, row: dict[str, str]) -> None:
     product_class = PRODUCT_CLASSES.get(category)
     if product_class is not None:
         product = product_iri(row["document_id"].strip())
+        product_label = (
+            "Credit Card"
+            if "tariff" in row["document_title"].lower()
+            else row["document_title"].strip()
+        )
         graph.add((product, RDF.type, product_class))
-        graph.add((product, RDFS.label, Literal(row["document_title"].strip())))
+        graph.add((product, RDFS.label, Literal(product_label)))
         graph.add((product, SB.describedIn, doc))
         graph.add((institution, SB.offersProduct, product))
-
 
 def product_iri(document_id: str) -> URIRef:
     return SB[f"product-{document_id}"]
@@ -122,6 +126,34 @@ def fee_rows(chunk: dict[str, Any]) -> list[dict[str, Any]]:
         })
     return rows
 
+def add_product_chunk_metadata(
+    graph: Graph,
+    chunks: list[dict[str, Any]],
+) -> None:
+    """Attach the first descriptive text chunk to each product."""
+    attached = set()
+
+    for chunk in chunks:
+        if chunk.get("content_type") != "text":
+            continue
+
+        document_id = chunk.get("document_id")
+        if not document_id:
+            continue
+
+        product = product_iri(document_id)
+
+        if product in attached or (product, RDF.type, None) not in graph:
+            continue
+
+        page = chunk.get("page")
+        if page is not None:
+            graph.add((product, SB.page, Literal(int(page))))
+
+        graph.add((product, SB.chunkId, Literal(chunk["chunk_id"])))
+        graph.add((product, SB.chunkText, Literal(chunk.get("text", ""))))
+
+        attached.add(product)
 
 def add_fees(graph: Graph, chunk: dict[str, Any]) -> int:
     """Add the fees found in one table chunk. Returns how many."""
@@ -170,6 +202,8 @@ def build_graph(
     approved = {row["document_id"].strip(): row for row in rows if is_approved(row)}
     for row in approved.values():
         add_document(graph, row)
+
+    add_product_chunk_metadata(graph, chunks)
 
     for chunk in chunks:
         is_table = chunk.get("content_type") == "table"

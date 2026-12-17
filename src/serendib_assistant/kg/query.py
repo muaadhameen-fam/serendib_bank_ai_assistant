@@ -49,12 +49,15 @@ WHERE {
 """
 
 PRODUCTS_QUERY = PREFIXES + """
-SELECT ?productName ?doc ?docTitle ?publisher ?url
+SELECT ?productName ?doc ?docTitle ?publisher ?url ?page ?chunkId ?chunkText
 WHERE {
   ?institution sb:offersProduct ?product .
   ?product a/rdfs:subClassOf* sb:BankingProduct ;
            rdfs:label ?productName ;
-           sb:describedIn ?doc .
+           sb:describedIn ?doc ;
+           sb:page ?page ;
+           sb:chunkId ?chunkId ;
+           sb:chunkText ?chunkText .
   ?doc rdfs:label ?docTitle ; sb:publisherName ?publisher .
   OPTIONAL { ?doc sb:sourceUrl ?url }
 }
@@ -159,17 +162,28 @@ def query_fees(graph: Graph, question: str) -> dict[str, Any]:
 def query_products(graph: Graph, institution: URIRef) -> dict[str, Any]:
     result = {"facts": [], "evidence": [], "citations": [], "sparql": PRODUCTS_QUERY}
     name = str(graph.value(institution, RDFS.label))
-    for row in graph.query(PRODUCTS_QUERY, initBindings={"institution": institution}):
+
+    for row in graph.query(
+        PRODUCTS_QUERY,
+        initBindings={"institution": institution},
+    ):
         record_id = f"kg-offers-{str(row.doc).split('#')[-1]}"
-        text = f"{name} offers the product described in '{row.productName}'."
+        text = f"{name} product information from {row.docTitle}: {str(row.chunkText)}"
         evidence, citation = _record(record_id, text, row)
+        evidence["chunk_id"] = str(row.chunkId)
+
         result["evidence"].append(evidence)
         result["citations"].append(citation)
-        result["facts"].append({"subject": name, "predicate": "offersProduct",
-                                "object": str(row.productName),
-                                "document_id": evidence["document_id"], "page": None})
-    return result
+        result["facts"].append({
+            "subject": name,
+            "predicate": "offersProduct",
+            "object": str(row.productName),
+            "document_id": evidence["document_id"],
+            "page": evidence["page"],
+            "chunk_id": str(row.chunkId),
+        })
 
+    return result
 
 def query_rules(graph: Graph, institution: URIRef) -> dict[str, Any]:
     result = {"facts": [], "evidence": [], "citations": [], "sparql": RULES_QUERY}

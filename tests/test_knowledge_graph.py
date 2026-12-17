@@ -37,10 +37,27 @@ TABLE = (
     "10 | Late Payment Fee | 2% | 2% | 2%"
 )
 CHUNKS = [
-    {"chunk_id": "DOC-006-p1-c002", "document_id": "DOC-006", "page": 1,
-     "content_type": "table", "text": TABLE},
-    {"chunk_id": "DOC-002-p1-c001", "document_id": "DOC-002", "page": 1,
-     "content_type": "table", "text": "9 | PIN Fee Rs. | 300 | 300"},
+    {
+        "chunk_id": "DOC-006-p1-c002",
+        "document_id": "DOC-006",
+        "page": 1,
+        "content_type": "table",
+        "text": TABLE,
+    },
+    {
+        "chunk_id": "DOC-002-p1-c001",
+        "document_id": "DOC-002",
+        "page": 1,
+        "content_type": "table",
+        "text": "9 | PIN Fee Rs. | 300 | 300",
+    },
+    {
+        "chunk_id": "DOC-006-p1-c001",
+        "document_id": "DOC-006",
+        "page": 1,
+        "content_type": "text",
+        "text": "PEOPLE'S BANK CREDIT CARD TARIFF STRUCTURE",
+    },
 ]
 
 

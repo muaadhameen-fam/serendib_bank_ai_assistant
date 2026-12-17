@@ -57,3 +57,7 @@ sb:sourceUrl       a owl:DatatypeProperty ; rdfs:range xsd:anyURI .
 sb:publisherName   a owl:DatatypeProperty ; rdfs:range xsd:string .
 sb:publicationDate a owl:DatatypeProperty ; rdfs:range xsd:date .
 sb:hasEffectiveDate a owl:DatatypeProperty ; rdfs:range xsd:date .
+sb:chunkText
+    a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:comment "The text of the source document chunk used as product evidence." .
